@@ -288,6 +288,40 @@
         </div>
     </div>
 
+    <!-- MODAL PAGO AGRUPADO POR CLIENTE -->
+    <div id="group-payment-modal" class="fixed inset-0 z-[70] bg-slate-900/70 backdrop-blur-sm hidden flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl relative space-y-4">
+            <button onclick="closeGroupPaymentModal()" class="absolute top-5 right-5 text-slate-400 hover:text-slate-700 font-bold cursor-pointer text-lg">✕</button>
+            <div>
+                <h3 class="text-base font-extrabold text-slate-900">Abonar Cuenta Agrupada</h3>
+                <p class="text-xs text-slate-500" id="group-pay-title"></p>
+            </div>
+            <div id="group-pay-orders" class="bg-slate-50 border border-slate-200 rounded-2xl p-3 text-xs space-y-1.5 max-h-40 overflow-y-auto"></div>
+            <div class="bg-amber-50 border border-amber-200 rounded-2xl p-3 text-xs flex justify-between">
+                <span class="font-semibold text-amber-900">Saldo total adeudado:</span>
+                <span class="font-black text-amber-900" id="group-pay-balance">$0</span>
+            </div>
+            <form onsubmit="saveGroupPayment(event)" class="space-y-3">
+                <input type="hidden" id="group-pay-key">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Monto que paga ahora ($)</label>
+                    <input type="number" id="group-pay-amount" required min="1" step="any" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm font-bold">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Medio de Pago</label>
+                    <select id="group-pay-method" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold">
+                        <option value="Efectivo al recibir / retirar">💵 Efectivo</option>
+                        <option value="Transferencia Bancaria">🏦 Transferencia Bancaria</option>
+                    </select>
+                </div>
+                <div class="pt-2 flex gap-2">
+                    <button type="submit" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2.5 rounded-xl text-xs transition cursor-pointer">Aplicar Pago</button>
+                    <button type="button" onclick="closeGroupPaymentModal()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-3 py-2.5 rounded-xl text-xs transition cursor-pointer">Cancelar</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <!-- MODAL DETALLE DE PEDIDO -->
     <div id="order-detail-modal" class="fixed inset-0 z-[60] bg-slate-900/70 backdrop-blur-sm hidden flex items-center justify-center p-4">
         <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl relative space-y-4">
@@ -404,9 +438,11 @@
                         <button onclick="filterSalesStatus('p_entrega')" id="sfilter-p_entrega" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 cursor-pointer">🚚 Pend. Entrega</button>
                         <button onclick="filterSalesStatus('p_cobro')" id="sfilter-p_cobro" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 cursor-pointer">⏳ Pend. Cobro</button>
                         <button onclick="filterSalesStatus('completado')" id="sfilter-completado" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 cursor-pointer">✔ Completados</button>
+                        <button onclick="toggleDebtorsView()" id="btn-debtors-view" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300 hover:bg-amber-200 cursor-pointer">👥 Deudores por Celular</button>
                     </div>
 
-                    <div class="flex items-center gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button onclick="clearClientFilter()" id="btn-clear-client-filter" class="hidden bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border border-emerald-300 text-xs font-bold px-2.5 py-1.5 rounded-xl cursor-pointer" title="Quitar filtro de cliente"></button>
                         <input type="date" id="sales-date-filter" onchange="renderAdminData()" class="bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-700">
                         <button onclick="clearDateFilter()" class="bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold px-2.5 py-1.5 rounded-xl cursor-pointer" title="Borrar filtro de fecha">✕ Fecha</button>
                         
@@ -415,6 +451,9 @@
                         </button>
                     </div>
                 </div>
+
+                <!-- PANEL DEUDORES AGRUPADOS -->
+                <div id="debtors-grouped-panel" class="hidden space-y-3 bg-amber-50/60 border border-amber-200 rounded-2xl p-4"></div>
 
                 <div class="overflow-x-auto">
                     <table class="w-full text-left text-sm">
@@ -596,6 +635,9 @@
         let selectQuantities = {};
         let currentFilterCat = 'todos';
         let currentSalesStatusFilter = 'todos';
+        let currentClientFilterKey = null;
+        let currentClientFilterLabel = '';
+        let showDebtorsGrouped = false;
 
         function getSalePaid(sale) {
             const total = Number(sale.total) || 0;
@@ -612,6 +654,30 @@
         function getSaleBalance(sale) {
             const total = Number(sale.total) || 0;
             return Math.max(0, Number((total - getSalePaid(sale)).toFixed(2)));
+        }
+
+        function normalizePhoneKey(sale) {
+            const digits = String(sale.phone || '').replace(/\D/g, '');
+            if (digits.length >= 7) return 'tel:' + digits.slice(-10);
+            return 'nom:' + String(sale.customer || '').trim().toLowerCase();
+        }
+
+        function filterByClient(phone, customerName) {
+            const saleLike = { phone: phone || '', customer: customerName || '' };
+            const key = normalizePhoneKey(saleLike);
+            if (currentClientFilterKey === key) {
+                clearClientFilter();
+                return;
+            }
+            currentClientFilterKey = key;
+            currentClientFilterLabel = `${customerName || 'Cliente'} (${phone || 'Sin tel'})`;
+            renderAdminData();
+        }
+
+        function clearClientFilter() {
+            currentClientFilterKey = null;
+            currentClientFilterLabel = '';
+            renderAdminData();
         }
 
         async function loadFromCloud() {
@@ -1011,6 +1077,156 @@
             closePartialPaymentModal();
         }
 
+        // DEUDORES AGRUPADOS POR CELULAR
+        function getDebtorsGroups() {
+            const groups = new Map();
+            sales.forEach(s => {
+                const balance = getSaleBalance(s);
+                if (s.paymentStatus !== 'pendiente' && balance <= 0) return;
+
+                const key = normalizePhoneKey(s);
+                if (!groups.has(key)) {
+                    groups.set(key, {
+                        key,
+                        customer: s.customer,
+                        phone: s.phone || '',
+                        orders: [],
+                        total: 0,
+                        paid: 0,
+                        balance: 0
+                    });
+                }
+                const g = groups.get(key);
+                const paid = getSalePaid(s);
+                g.orders.push(s);
+                g.total += Number(s.total) || 0;
+                g.paid += paid;
+                g.balance += balance;
+            });
+
+            return Array.from(groups.values()).sort((a, b) => b.balance - a.balance);
+        }
+
+        function toggleDebtorsView() {
+            showDebtorsGrouped = !showDebtorsGrouped;
+            const panel = document.getElementById('debtors-grouped-panel');
+            const btn = document.getElementById('btn-debtors-view');
+            if (panel) panel.classList.toggle('hidden', !showDebtorsGrouped);
+            if (btn) {
+                btn.className = showDebtorsGrouped
+                    ? "px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-900 text-white cursor-pointer"
+                    : "px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300 hover:bg-amber-200 cursor-pointer";
+            }
+            renderDebtorsGrouped();
+        }
+
+        function renderDebtorsGrouped() {
+            const panel = document.getElementById('debtors-grouped-panel');
+            if (!panel || !showDebtorsGrouped) return;
+
+            const groups = getDebtorsGroups();
+            if (groups.length === 0) {
+                panel.innerHTML = `<p class="text-xs text-slate-500 text-center py-3">No hay clientes con saldo pendiente.</p>`;
+                return;
+            }
+
+            panel.innerHTML = groups.map(g => {
+                const detailLines = g.orders
+                    .map(o => `• #${String(o.id).slice(-4)} (${o.date.split(',')[0]}): ${o.items} — <strong>Saldo $${getSaleBalance(o).toLocaleString()}</strong>`)
+                    .join('<br>');
+
+                return `
+                    <div class="bg-white border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div class="space-y-1 text-xs">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="font-extrabold text-slate-900 text-sm cursor-pointer hover:text-emerald-700" onclick="filterByClient('${g.phone}', '${g.customer.replace(/'/g, "\\'")}')">${g.customer} 🔍</span>
+                                <span class="text-emerald-700 font-semibold cursor-pointer hover:underline" onclick="openWhatsApp('${g.phone}', '${g.customer.replace(/'/g, "\\'")}')">📱 ${g.phone || 'Sin tel'}</span>
+                                <span class="bg-slate-100 text-slate-700 px-2 py-0.5 rounded-lg font-bold">${g.orders.length} pedido(s)</span>
+                            </div>
+                            <div class="text-slate-600 leading-relaxed">${detailLines}</div>
+                        </div>
+                        <div class="sm:text-right flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
+                            <div class="text-xs">
+                                <span class="text-slate-400 block">Total: $${g.total.toLocaleString()} | Pagado: $${g.paid.toLocaleString()}</span>
+                                <span class="text-amber-800 font-black text-sm">Debe: $${g.balance.toLocaleString()}</span>
+                            </div>
+                            <button onclick="openGroupPaymentModal('${g.key}')" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3.5 py-2 rounded-xl text-xs cursor-pointer">
+                                💳 Abonar a cuenta
+                            </button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function openGroupPaymentModal(key) {
+            const group = getDebtorsGroups().find(g => g.key === key);
+            if (!group) return;
+
+            document.getElementById('group-pay-key').value = key;
+            document.getElementById('group-pay-title').innerText = `${group.customer} • ${group.phone || 'Sin tel'}`;
+            document.getElementById('group-pay-orders').innerHTML = group.orders
+                .map(o => `<div class="flex justify-between"><span>${o.items}</span><span class="font-bold">$${getSaleBalance(o).toLocaleString()}</span></div>`)
+                .join('');
+            document.getElementById('group-pay-balance').innerText = '$' + group.balance.toLocaleString();
+            document.getElementById('group-pay-amount').max = group.balance;
+            document.getElementById('group-pay-amount').value = group.balance;
+
+            document.getElementById('group-payment-modal').classList.remove('hidden');
+        }
+
+        function closeGroupPaymentModal() {
+            document.getElementById('group-payment-modal').classList.add('hidden');
+        }
+
+        function saveGroupPayment(e) {
+            e.preventDefault();
+            const key = document.getElementById('group-pay-key').value;
+            let remainingPayment = parseFloat(document.getElementById('group-pay-amount').value);
+            const method = document.getElementById('group-pay-method').value;
+
+            const group = getDebtorsGroups().find(g => g.key === key);
+            if (!group || !Number.isFinite(remainingPayment) || remainingPayment <= 0) return;
+
+            if (remainingPayment > group.balance + 0.01) {
+                alert(`El pago supera el saldo total adeudado ($${group.balance.toLocaleString()}).`);
+                return;
+            }
+
+            const orderedIds = [...group.orders].sort((a, b) => a.id - b.id).map(o => o.id);
+            const nowStr = new Date().toLocaleString('es-AR');
+
+            sales = sales.map(s => {
+                const idx = orderedIds.indexOf(s.id);
+                if (idx === -1 || remainingPayment <= 0) return s;
+
+                const total = Number(s.total) || 0;
+                const currentPaid = getSalePaid(s);
+                const currentBalance = getSaleBalance(s);
+                if (currentBalance <= 0) return s;
+
+                const applied = Math.min(currentBalance, remainingPayment);
+                remainingPayment = Number((remainingPayment - applied).toFixed(2));
+
+                const newPaid = Math.min(total, Number((currentPaid + applied).toFixed(2)));
+                const newBalance = Math.max(0, Number((total - newPaid).toFixed(2)));
+                const history = Array.isArray(s.paymentsHistory) ? [...s.paymentsHistory] : [];
+                history.push({ id: Date.now() + idx, date: nowStr, amount: applied, method });
+
+                return {
+                    ...s,
+                    paidAmount: newPaid,
+                    payment: method,
+                    paymentsHistory: history,
+                    paymentStatus: newBalance === 0 ? 'cobrado' : 'pendiente'
+                };
+            });
+
+            saveToCloud();
+            renderAdminData();
+            closeGroupPaymentModal();
+        }
+
         // RECORDATORIO DE ENTREGA (ALARMA CORREGIDA + WHATSAPP)
         function openReminderModal(id) {
             const sale = sales.find(s => s.id === id);
@@ -1337,6 +1553,16 @@
             document.getElementById('admin-pending-payment-val').innerText = '$' + pendingPaymentVal.toLocaleString();
             document.getElementById('admin-pending-delivery-count').innerText = pendingDeliveryCount;
 
+            const clientFilterBtn = document.getElementById('btn-clear-client-filter');
+            if (clientFilterBtn) {
+                if (currentClientFilterKey) {
+                    clientFilterBtn.classList.remove('hidden');
+                    clientFilterBtn.innerText = `✕ Cliente: ${currentClientFilterLabel}`;
+                } else {
+                    clientFilterBtn.classList.add('hidden');
+                }
+            }
+
             const selectedDateInput = document.getElementById('sales-date-filter').value;
 
             const filteredSales = sales.filter(s => {
@@ -1344,6 +1570,11 @@
                 if (currentSalesStatusFilter === 'p_entrega') matchesStatus = s.deliveryStatus === 'pendiente';
                 else if (currentSalesStatusFilter === 'p_cobro') matchesStatus = s.paymentStatus === 'pendiente' || getSaleBalance(s) > 0;
                 else if (currentSalesStatusFilter === 'completado') matchesStatus = s.deliveryStatus === 'entregado' && s.paymentStatus === 'cobrado';
+
+                let matchesClient = true;
+                if (currentClientFilterKey) {
+                    matchesClient = normalizePhoneKey(s) === currentClientFilterKey;
+                }
 
                 let matchesDate = true;
                 if (selectedDateInput) {
@@ -1356,7 +1587,7 @@
                     }
                 }
 
-                return matchesStatus && matchesDate;
+                return matchesStatus && matchesClient && matchesDate;
             });
 
             if (filteredSales.length === 0) {
@@ -1387,11 +1618,14 @@
                         ? `<span class="block text-[10px] text-emerald-700 font-semibold">Pagado: $${paid.toLocaleString()}</span><span class="block text-[10px] text-amber-700 font-semibold">Saldo: $${balance.toLocaleString()}</span>`
                         : '';
 
+                    const safeCustomer = String(s.customer || '').replace(/'/g, "\\'");
+                    const safePhone = String(s.phone || '').replace(/'/g, "\\'");
+
                     salesBody.innerHTML += `
                         <tr class="hover:bg-slate-50 text-xs">
                             <td class="p-3">
                                 <span class="font-bold text-slate-900 block cursor-pointer hover:text-emerald-600" onclick="openOrderDetail(${s.id})">${s.customer} 🔍</span>
-                                <span class="text-emerald-700 font-semibold text-[11px] block cursor-pointer hover:underline" onclick="openWhatsApp('${s.phone}', '${s.customer}')">📱 ${s.phone || 'Sin tel'} 💬</span>
+                                <span class="text-emerald-700 font-semibold text-[11px] block cursor-pointer hover:underline" onclick="filterByClient('${safePhone}', '${safeCustomer}')" title="Filtrar pedidos de este cliente">📱 ${s.phone || 'Sin tel'} 🔎</span>
                                 <span class="text-slate-400 text-[10px]">${s.date}</span>
                                 ${reminderBadge}
                             </td>
@@ -1410,6 +1644,7 @@
                             <td class="p-3 text-right space-x-1">
                                 ${partialPayBtnHtml}
                                 ${reminderBtnHtml}
+                                <button onclick="openWhatsApp('${safePhone}', '${safeCustomer}')" class="px-2 py-1 text-emerald-600 hover:text-emerald-800 font-bold cursor-pointer" title="WhatsApp">💬</button>
                                 <button onclick="openEditModal(${s.id})" class="px-2.5 py-1 text-slate-400 hover:text-sky-600 font-bold cursor-pointer" title="Editar pedido">✏️</button>
                                 <button onclick="deleteSale(${s.id})" class="px-2.5 py-1 text-slate-400 hover:text-rose-600 font-bold cursor-pointer" title="Borrar y devolver stock">🗑</button>
                             </td>
@@ -1417,6 +1652,8 @@
                     `;
                 });
             }
+
+            renderDebtorsGrouped();
 
             if (movements.length === 0) {
                 movementsBody.innerHTML = `<tr><td colspan="4" class="text-center py-6 text-slate-400">No hay movimientos manuales de caja.</td></tr>`;
@@ -1525,4 +1762,3 @@
     </script>
 </body>
 </html>
-```[cite: 1]
